@@ -34,6 +34,16 @@
 </fieldset>
 
 <fieldset>
+  <legend>搬移整段（双轨一起，段号不变）</legend>
+  <label>源场 <input type="text" id="mv-src" value="default"></label>
+  <label>目标场 <input type="text" id="mv-dst" value="correct"></label>
+  <label>段号 <input type="number" id="mv-seq" value="1" min="1"></label>
+  <button id="move">搬移</button>
+  <div class="hint">目标场只要已收到同号的任一轨（哪怕内容相同），搬移就报冲突，两场均保持原样。</div>
+  <div id="moveinfo"></div>
+</fieldset>
+
+<fieldset>
   <legend>接收状态（每 2 秒刷新）</legend>
   <div id="spec" class="hint"></div>
   <div id="grid"></div>
@@ -72,6 +82,30 @@ $("play").onclick = async () => {
   }
 };
 
+$("move").onclick = async () => {
+  const src = encodeURIComponent($("mv-src").value.trim() || "default");
+  const dst = $("mv-dst").value.trim() || "correct";
+  const seq = Math.max(1, parseInt($("mv-seq").value || "1", 10));
+  const info = $("moveinfo");
+  info.textContent = "搬移中…";
+  try {
+    const resp = await fetch(`/sessions/${src}/move`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({target: dst, seq}),
+    });
+    const body = await resp.json();
+    if (!resp.ok) {
+      info.innerHTML = `<span class="missing">搬移未执行：${body.detail || resp.status}</span>`;
+      return;
+    }
+    info.textContent = `第 ${seq} 段双轨已从 ${src} 搬到 ${dst}（${body.status}）。`;
+    refresh();
+  } catch (e) {
+    info.textContent = "请求失败：" + e;
+  }
+};
+
 async function refresh() {
   const s = encodeURIComponent($("session").value.trim() || "default");
   try {
@@ -94,8 +128,11 @@ async function refresh() {
       html += `<td class="${R.has(i) ? "ok" : "no"}">${R.has(i) ? "✓" : "✗"}</td>`;
     html += "</tr></table>";
     $("grid").innerHTML = html;
+    const movedTxt = st.moved && st.moved.length
+      ? `已搬走：${st.moved.map(m => `第 ${m.seq} 段 → ${m.to}`).join("，")}（原场按缺段处理）。`
+      : "";
     $("summary").textContent =
-      `从第 1 段起连续齐备 ${st.complete_prefix_from_1} 段。`;
+      `从第 1 段起连续齐备 ${st.complete_prefix_from_1} 段。` + movedTxt;
   } catch (e) { /* 服务重启中，下个周期再试 */ }
 }
 refresh();
