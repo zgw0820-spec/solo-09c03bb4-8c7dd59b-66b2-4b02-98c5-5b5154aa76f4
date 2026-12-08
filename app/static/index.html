@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>现场录音分段点播</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 860px; color: #222; }
+  h1 { font-size: 1.3rem; }
+  fieldset { border: 1px solid #ccc; border-radius: 8px; margin-bottom: 1rem; }
+  legend { font-weight: 600; padding: 0 .4em; }
+  label { margin-right: 1rem; }
+  input[type=text], input[type=number] { width: 8em; padding: .2em .4em; }
+  button { padding: .3em 1em; cursor: pointer; }
+  audio { width: 100%; margin-top: .6rem; }
+  #mixinfo { margin-top: .5rem; font-family: ui-monospace, monospace; white-space: pre-wrap; }
+  .missing { color: #b00020; font-weight: 700; }
+  table { border-collapse: collapse; margin-top: .5rem; }
+  th, td { border: 1px solid #ddd; padding: 2px 8px; text-align: center; font-size: .85rem; }
+  td.ok { background: #d7f5d7; }
+  td.no { background: #fbe4e4; color: #b00020; }
+  .hint { color: #666; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>现场录音 · 分段接收与双声道点播</h1>
+
+<fieldset>
+  <legend>点播</legend>
+  <label>会话 <input type="text" id="session" value="default"></label>
+  <label>起始段 <input type="number" id="start" value="1" min="1"></label>
+  <button id="play">合成并播放</button>
+  <audio id="player" controls></audio>
+  <div id="mixinfo"></div>
+</fieldset>
+
+<fieldset>
+  <legend>接收状态（每 2 秒刷新）</legend>
+  <div id="spec" class="hint"></div>
+  <div id="grid"></div>
+  <div id="summary" class="hint"></div>
+</fieldset>
+
+<script>
+const $ = id => document.getElementById(id);
+
+$("play").onclick = async () => {
+  const s = encodeURIComponent($("session").value.trim() || "default");
+  const start = Math.max(1, parseInt($("start").value || "1", 10));
+  const info = $("mixinfo");
+  info.textContent = "合成中…";
+  try {
+    const resp = await fetch(`/sessions/${s}/mix?start=${start}`);
+    const next = resp.headers.get("X-Mix-Next-Segment");
+    const miss = resp.headers.get("X-Mix-Next-Missing-Channels");
+    if (resp.status === 404) {
+      const body = await resp.json();
+      info.innerHTML = `从第 ${start} 段起暂无连续齐备的片段。\n` +
+        `下一段（第 ${next} 段）缺少声道：<span class="missing">${miss}</span>`;
+      return;
+    }
+    if (!resp.ok) { info.textContent = `错误 ${resp.status}`; return; }
+    const blob = await resp.blob();
+    $("player").src = URL.createObjectURL(blob);
+    const a = resp.headers.get("X-Mix-Start-Segment");
+    const b = resp.headers.get("X-Mix-End-Segment");
+    info.innerHTML =
+      `已合成第 ${a}–${b} 段（共 ${resp.headers.get("X-Mix-Segment-Count")} 段）为双声道 WAV。\n` +
+      `下一段（第 ${next} 段）缺少声道：<span class="missing">${miss}</span>`;
+    $("player").play();
+  } catch (e) {
+    info.textContent = "请求失败：" + e;
+  }
+};
+
+async function refresh() {
+  const s = encodeURIComponent($("session").value.trim() || "default");
+  try {
+    const r = await fetch(`/sessions/${s}/status`);
+    const st = await r.json();
+    $("spec").textContent =
+      `规格：${st.spec.sample_rate} Hz / 16bit / 每段 ${st.spec.segment_seconds}s ` +
+      `= ${st.spec.segment_bytes} 字节 · WAL 有效 ${st.wal.valid_bytes} 字节` +
+      (st.wal.recovered_truncated_bytes
+        ? ` · 启动时丢弃半写尾记录 ${st.wal.recovered_truncated_bytes} 字节` : "");
+    const L = new Set(st.tracks.L), R = new Set(st.tracks.R);
+    const maxSeg = Math.max(8, ...st.tracks.L, ...st.tracks.R, 0) + 2;
+    let html = "<table><tr><th>段号</th>";
+    for (let i = 1; i <= maxSeg; i++) html += `<th>${i}</th>`;
+    html += "</tr><tr><th>L</th>";
+    for (let i = 1; i <= maxSeg; i++)
+      html += `<td class="${L.has(i) ? "ok" : "no"}">${L.has(i) ? "✓" : "✗"}</td>`;
+    html += "</tr><tr><th>R</th>";
+    for (let i = 1; i <= maxSeg; i++)
+      html += `<td class="${R.has(i) ? "ok" : "no"}">${R.has(i) ? "✓" : "✗"}</td>`;
+    html += "</tr></table>";
+    $("grid").innerHTML = html;
+    $("summary").textContent =
+      `从第 1 段起连续齐备 ${st.complete_prefix_from_1} 段。`;
+  } catch (e) { /* 服务重启中，下个周期再试 */ }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

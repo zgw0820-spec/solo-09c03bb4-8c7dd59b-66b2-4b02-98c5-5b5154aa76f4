@@ -1,0 +1,16 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      SAMPLE_RATE: "16000"        # 两轨统一规格：采样率
+      SEGMENT_SECONDS: "1"        # 每段时长（定长）
+      DATA_DIR: /data
+      ENABLE_DEBUG_CRASH: "1"     # 开启 /debug/crash 用于断电复现，生产置 0
+    volumes:
+      - pcm-data:/data            # WAL 持久化，重启不丢
+    restart: unless-stopped       # 崩溃/断电后自动拉起，触发 WAL 恢复
+
+volumes:
+  pcm-data:
